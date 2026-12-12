@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Court Weather: book the slot least likely to be rained out</title>
+<meta name="description" content="Rain-out odds by hour for Singapore's outdoor ActiveSG courts, from 5-minute station rainfall since 2017.">
+<style>
+  :root { --bg:#fbfaf7; --fg:#1d2321; --mute:#5f6b66; --line:#e3e0d8; --wet:#2f6f9f; --dry:#e9f1f6; --ok:#2e7d4f; --bad:#b4442c; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141816; --fg:#e8ebe9; --mute:#9aa5a0; --line:#2b322f; --wet:#6aa9d8; --dry:#1d2a33; --ok:#6cc08d; --bad:#e3826b; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 1.9rem; line-height:1.2; margin:0 0 6px; }
+  h2 { font-size: 1.15rem; margin: 40px 0 8px; }
+  p, li { color: var(--mute); }
+  .lede { font-size: 1.05rem; margin: 0 0 24px; }
+  form { display:grid; grid-template-columns: 2fr 1.2fr 1fr 1fr; gap:10px; align-items:end; }
+  label { display:flex; flex-direction:column; font-size:.8rem; color:var(--mute); gap:4px; }
+  select, input { font:inherit; padding:8px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); }
+  @media (max-width: 600px) { form { grid-template-columns: 1fr 1fr; } form label:first-child { grid-column: 1 / -1; } }
+  .reason { margin: 18px 0 10px; font-size: 1.05rem; color: var(--fg); }
+  ol { list-style:none; padding:0; margin:0; }
+  ol li { display:grid; grid-template-columns: 4.5em 1fr 4em; gap:10px; align-items:center; padding:5px 0; border-bottom:1px solid var(--line); color:var(--fg); }
+  ol li .bar { height:10px; background:var(--wet); border-radius:5px; min-width:2px; }
+  ol li .pct { text-align:right; font-variant-numeric: tabular-nums; }
+  ol li:first-child { font-weight:600; }
+  .card { border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-top:16px; }
+  .card strong { color: var(--fg); }
+  .pass { color: var(--ok); } .fail { color: var(--bad); }
+  table.heat { border-collapse:collapse; font-size:.72rem; width:100%; font-variant-numeric: tabular-nums; }
+  table.heat td, table.heat th { text-align:center; padding:3px 0; color:var(--fg); }
+  table.heat th { color: var(--mute); font-weight: 500; }
+  .bars div { display:grid; grid-template-columns: 11em 1fr 4em; gap:8px; align-items:center; font-size:.85rem; padding:2px 0; }
+  .bars span.b { height:8px; background:var(--wet); border-radius:4px; }
+  .bars .v { text-align:right; font-variant-numeric: tabular-nums; color: var(--mute); }
+  footer { margin-top: 48px; font-size:.8rem; }
+  a { color: var(--wet); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Court Weather</h1>
+  <p class="lede">ActiveSG courts open for booking 12-14 days ahead, but forecasts only reach 4 days. These are the historical odds that each hour gets rained out at your court, from 5-minute rain gauge readings since 2017.</p>
+
+  <form id="f">
+    <label>Court <select id="court"></select></label>
+    <label>Date <input type="date" id="date"></label>
+    <label>From <select id="from"></select></label>
+    <label>To <select id="to"></select></label>
+  </form>
+
+  <p class="reason" id="reason"></p>
+  <ol id="ranked"></ol>
+
+  <div class="card" id="bt"></div>
+
+  <h2>Driest hours to play, by month</h2>
+  <p>Share of hours with 30+ wet minutes, all rain gauges.</p>
+  <div id="heat"></div>
+
+  <h2>Rain-out rate by venue</h2>
+  <p>Venues far from a rain gauge are less certain (distance to nearest gauge in brackets).</p>
+  <div class="bars" id="courts"></div>
+
+  <h2>Afternoon rain-outs (15:00-18:00) by year</h2>
+  <div class="bars" id="trend"></div>
+
+  <h2>How it works</h2>
+  <ul>
+    <li>A 1-hour slot counts as <strong>rained out</strong> when rain gauges within 3 km of the venue (distance-weighted) record rain in 30+ of its 60 minutes: more than half the slot, which matches ActiveSG's refund rule.</li>
+    <li>Odds are per venue, calendar month and hour, smoothed toward the island-wide rate for that month and hour. Weekday does not matter for rain.</li>
+    <li>Not yet included: heat, lightning, wet courts after a storm ends, and forecasts closer to the day.</li>
+  </ul>
+
+  <footer>
+    <p id="fresh"></p>
+    <p>Contains information from Historical Rainfall across Singapore and Rainfall across Singapore, and SportSG Sport Facilities, accessed from data.gov.sg under the Singapore Open Data Licence. Rain gauges are not quality-controlled. Code: <a href="https://github.com/shaokiat/court-weather">github.com/shaokiat/court-weather</a>.</p>
+  </footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const hh = h => `${String(h).padStart(2, "0")}:00`;
+const pct = p => `${(p * 100).toFixed(p < 0.1 ? 1 : 0)}%`;
+
+fetch("data.json").then(r => r.json()).then(d => {
+  for (const c of d.courts) $("court").add(new Option(c.name, c.court_id));
+  for (const h of d.hours) { $("from").add(new Option(hh(h), h)); $("to").add(new Option(hh(h + 1), h)); }
+  const saved = JSON.parse(localStorage.getItem("cw") || "{}");
+  $("court").value = saved.court || d.courts[0].court_id;
+  $("from").value = saved.from ?? d.hours[0];
+  $("to").value = saved.to ?? d.hours.at(-1);
+  const t = new Date(Date.now() + 14 * 864e5 + 8 * 36e5);  // today + 14 days, SGT
+  $("date").value = t.toISOString().slice(0, 10);
+
+  function rank() {
+    const court = $("court").value, from = +$("from").value, to = +$("to").value;
+    localStorage.setItem("cw", JSON.stringify({ court, from, to }));
+    const date = $("date").value;
+    if (!date) return;
+    const m = +date.slice(5, 7);
+    const rows = d.hours.filter(h => h >= from && h <= to).map(h => ({ h, p: d.p[court][`${m}-${h}`] }))
+      .sort((a, b) => a.p - b.p || a.h - b.h);
+    if (!rows.length) { $("ranked").innerHTML = ""; $("reason").textContent = "Pick a From hour before the To hour."; return; }
+    const max = Math.max(...rows.map(r => r.p));
+    $("ranked").innerHTML = rows.map(r =>
+      `<li><span>${hh(r.h)}</span><span class="bar" style="width:${(r.p / max * 100).toFixed(1)}%"></span><span class="pct">${pct(r.p)}</span></li>`).join("");
+    const best = rows[0], worst = rows.at(-1);
+    $("reason").textContent = rows.length > 1
+      ? `Book ${hh(best.h)}: ${pct(best.p)} chance of a rain-out in ${MONTHS[m - 1]}, vs ${pct(worst.p)} at ${hh(worst.h)}.`
+      : `${hh(best.h)}: ${pct(best.p)} chance of a rain-out in ${MONTHS[m - 1]}.`;
+  }
+  $("f").addEventListener("input", rank);
+  rank();
+
+  const b = d.backtest;
+  $("bt").innerHTML = b ? `<strong>Does it work?</strong> Tested on ${b.slots.toLocaleString()} past slots (${b.test_from} to ${b.test_to}), predicting each week from data 14+ days older:
+    picking the 2 lowest-odds weekend hours got rained out <strong>${b.model_rain_out_pct}%</strong> of the time vs <strong>${b.best_habit_rain_out_pct}%</strong> for the best fixed habit
+    (<span class="${b.pass ? "pass" : "fail"}">${b.avoided_vs_best_habit_pct}% fewer</span>). <a href="https://github.com/shaokiat/court-weather/blob/main/reports/backtest.md">Full backtest</a> ·
+    <a href="https://github.com/shaokiat/court-weather/blob/main/reports/ledger.md">live forward test</a>.` : "Backtest pending.";
+
+  const heat = d.bites.driest_hours_by_month, top = Math.max(...heat.map(r => r.rain_out_pct));
+  const cell = (m, h) => heat.find(r => r.month === m && r.hour === h)?.rain_out_pct ?? 0;
+  $("heat").innerHTML = `<table class="heat"><tr><th></th>${d.hours.map(h => `<th>${h}</th>`).join("")}</tr>` +
+    MONTHS.map((mn, i) => `<tr><th>${mn}</th>${d.hours.map(h => { const v = cell(i + 1, h);
+      return `<td title="${mn} ${hh(h)}: ${v}%" style="background:color-mix(in srgb, var(--wet) ${(v / top * 100).toFixed(0)}%, var(--dry))">${v.toFixed(0)}</td>`; }).join("")}</tr>`).join("") + "</table>";
+
+  const names = Object.fromEntries(d.courts.map(c => [c.court_id, c.name]));
+  const bars = (rows, label, val, suffix = "") => { const mx = Math.max(...rows.map(val));
+    return rows.map(r => `<div><span>${label(r)}</span><span class="b" style="width:${(val(r) / mx * 100).toFixed(1)}%"></span><span class="v">${val(r).toFixed(1)}%${suffix}</span></div>`).join(""); };
+  $("courts").innerHTML = bars(d.bites.rain_out_by_court, r => `${(names[r.court_id] || r.court_id).replace(/ Sport Centre| ActiveSG/g, "")} (${r.nearest_station_km} km)`, r => r.rain_out_pct);
+  $("trend").innerHTML = bars(d.bites.afternoon_rain_out_by_year, r => r.year, r => r.afternoon_rain_out_pct);
+  $("fresh").textContent = `Rain data through ${d.through}. Model ${d.model}, updated ${d.generated}.`;
+});
+</script>
+</body>
+</html>

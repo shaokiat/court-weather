@@ -1,0 +1,28 @@
+name: daily
+on:
+  schedule:
+    - cron: "0 18 * * *"  # 02:00 SGT
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: daily
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/cache@v4  # real-time rain days, so ledger scoring doesn't refetch history
+        with:
+          path: data/raw
+          key: raw-${{ github.run_id }}
+          restore-keys: raw-
+      - run: uv run cw daily
+        env:
+          DGS_API_KEY: ${{ secrets.DGS_API_KEY }}
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/data.json ledger reports
+          git diff --cached --quiet || (git commit -m "daily: data through $(date -u -d yesterday +%F)" && git push)

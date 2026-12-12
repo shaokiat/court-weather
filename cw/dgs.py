@@ -12,11 +12,11 @@ def client() -> httpx.Client:
     return httpx.Client(timeout=30, headers={"x-api-key": key} if key else {})
 
 
-def get(c: httpx.Client, url: str, params: dict, tries: int = 6) -> dict:
+def get(c: httpx.Client, url: str, params: dict, tries: int = 10) -> dict:
     for i in range(tries):
         r = c.get(url, params=params)
         if r.status_code == 429 or r.status_code >= 500:
-            time.sleep(2**i)  # 1,2,4,8,16,32s; rate limits are per 10 s window
+            time.sleep(min(2**i, 60))  # rate limit is per 10 s window but shared by all our jobs
             continue
         r.raise_for_status()
         body = r.json()
@@ -48,3 +48,24 @@ def flatten(readings: list) -> list[tuple[str, str, float | None]]:
         for x in r["data"]:
             rows[(x["stationId"], ts[:19])] = x["value"]
     return [(s, t, v) for (s, t), v in sorted(rows.items())]
+
+
+DATASETS = "https://api-open.data.gov.sg/v1/public/api/datasets"
+
+
+def download_dataset(c: httpx.Client, dataset_id: str, dest) -> None:
+    """Fetch a dataset's file (CSV) to dest via initiate/poll-download."""
+    url = get(c, f"{DATASETS}/{dataset_id}/initiate-download", {}).get("url")
+    for _ in range(60):
+        if url:
+            break
+        time.sleep(5)
+        url = get(c, f"{DATASETS}/{dataset_id}/poll-download", {}).get("url")
+    if not url:
+        raise RuntimeError(f"{dataset_id}: download never became ready")
+    tmp = dest.with_suffix(".part")
+    with httpx.stream("GET", url, timeout=600) as r, open(tmp, "wb") as f:
+        r.raise_for_status()
+        for chunk in r.iter_bytes(1 << 20):
+            f.write(chunk)
+    tmp.rename(dest)
