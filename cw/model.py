@@ -170,7 +170,8 @@ def bites() -> dict:
         "afternoon_rain_out_by_year": f"""
             SELECT year(hour_ts) AS year, round(avg((wet_min >= 30)::INT) * 100, 2) AS afternoon_rain_out_pct
             FROM '{CLEAN}/station_hour.parquet' WHERE hour(hour_ts) BETWEEN 15 AND 17
-              AND year(hour_ts) BETWEEN 2017 AND {dt.date.today().year} GROUP BY 1 ORDER BY 1""",
+              AND year(hour_ts) >= 2017 GROUP BY 1
+            HAVING count(DISTINCT hour_ts::DATE) >= 300 ORDER BY 1""",  # complete years only
     }
     res = {}
     for name, sql in q.items():
