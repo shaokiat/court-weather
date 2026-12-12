@@ -36,8 +36,14 @@ data.gov.sg ──> cw fetch ──> data/raw/*.parquet ──> cw build (DuckDB
 - History: collection `2279` "Historical Rainfall across Singapore", 9 yearly CSVs covering 2016-12-02 → 2024-12-31. 2025 → now comes from the real-time API by date.
 - Licence: Singapore Open Data Licence. Contains information from data.gov.sg.
 
-## Setup
+## Usage
 
 ```sh
-cp .env.example .env   # DGS_API_KEY (optional; higher rate limits)
+cp .env.example .env                 # DGS_API_KEY optional (higher rate limits)
+uv run --env-file .env cw fetch rainfall --date 2026-12-01
+uv run python tests/test_dgs.py
 ```
+
+Writes `data/raw/rainfall/date=YYYY-MM-DD/data.parquet` (station_id, ts in naive SGT, rain_mm) and
+`data/raw/stations/date=YYYY-MM-DD/data.parquet` (station_id, name, lat, lon). Re-running a date overwrites it.
+One day = 13 pages, about 18 s without a key.
