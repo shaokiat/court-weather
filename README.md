@@ -36,14 +36,28 @@ data.gov.sg ──> cw fetch ──> data/raw/*.parquet ──> cw build (DuckDB
 - History: collection `2279` "Historical Rainfall across Singapore", 9 yearly CSVs covering 2016-12-02 → 2024-12-31. 2025 → now comes from the real-time API by date.
 - Licence: Singapore Open Data Licence. Contains information from data.gov.sg.
 
+## Status
+
+Live: **https://court-weather.vercel.app**
+
+Backtest 2021-2026 ([reports/backtest.md](reports/backtest.md)): picking the 2 lowest-odds weekend hours got rained out
+0.92% of the time vs 1.43% for always booking 19:00, the best fixed habit (35.7% fewer, PASS). Brier skill vs monthly
+climatology is only +0.005: the edge comes from the hour-of-day pattern, and rain-outs are rare (~2.7% of daytime hours).
+
 ## Usage
 
 ```sh
-cp .env.example .env                 # DGS_API_KEY optional (higher rate limits)
-uv run --env-file .env cw fetch rainfall --date 2026-12-01
-uv run python tests/test_dgs.py
+cp .env.example .env                                   # DGS_API_KEY optional, much faster with one
+uv run cw fetch rainfall-history                       # 2016-2024 yearly CSVs -> data/raw/rainfall_history/
+uv run --env-file .env cw fetch rainfall --from 2025-01-01   # real-time API by day, resumable
+uv run cw build                                        # -> data/clean/station_hour, court_hour
+uv run cw backtest                                     # -> reports/backtest.md + site/data.json
+uv run cw ledger write | score                         # forward test (ledger/, reports/ledger.md)
+uv run python tests/test_dgs.py && uv run python tests/test_build.py
 ```
 
-Writes `data/raw/rainfall/date=YYYY-MM-DD/data.parquet` (station_id, ts in naive SGT, rain_mm) and
-`data/raw/stations/date=YYYY-MM-DD/data.parquet` (station_id, name, lat, lon). Re-running a date overwrites it.
-One day = 13 pages, about 18 s without a key.
+`.github/workflows/daily.yml` runs `cw daily` at 02:00 SGT: fetches new days, updates the odds in `site/data.json`,
+writes the ledger on Mondays, scores it, and commits. Vercel redeploys `site/` on push. Add a `DGS_API_KEY` repo secret.
+
+Courts: `config/courts.csv`, seeded from SportSG Sport Facilities (venue points). `verified=no` means outdoor courts
+and sports at that venue are not yet checked by hand.
