@@ -31,3 +31,10 @@ build.build_rain()
 got = duckdb.sql("SELECT hour(hour_ts), round(wet_min), rain_out, n_stations, nearest_km > 3 FROM 'data/clean/court_hour.parquet' ORDER BY 1").fetchall()
 assert got == [(7, 30, 1, 1, False), (8, 25, 0, 1, False), (9, 60, 1, 1, True)], got
 print("ok")
+
+# NOAA table: 90 F / 70% RH -> 106 F (41.1 C); 25 C / 50% stays near air temp (simple formula)
+con = duckdb.connect()
+con.sql(build.HEAT_INDEX_SQL)
+hi = con.sql("SELECT heat_index_c(32.22, 70), heat_index_c(25, 50)").fetchall()[0]
+assert abs(hi[0] - 41.1) < 0.5 and abs(hi[1] - 24.9) < 0.6, hi
+print("heat ok")

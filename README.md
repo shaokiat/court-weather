@@ -44,13 +44,18 @@ Backtest 2021-2026 ([reports/backtest.md](reports/backtest.md)): picking the 2 l
 0.92% of the time vs 1.43% for always booking 19:00, the best fixed habit (35.7% fewer, PASS). Brier skill vs monthly
 climatology is only +0.005: the edge comes from the hour-of-day pattern, and rain-outs are rare (~2.7% of daytime hours).
 
+Heat: each hour is flagged hot when the heat index (NOAA formula on hourly temperature + RH at the nearest of ~16
+stations) is >= 33 C. The page shows the share of days that happened, 2017-2024. Heat odds are static climatology; the
+daily job updates rain only.
+
 ## Usage
 
 ```sh
 cp .env.example .env                                   # DGS_API_KEY optional, much faster with one
-uv run cw fetch rainfall-history                       # 2016-2024 yearly CSVs -> data/raw/rainfall_history/
+uv run cw fetch history rainfall                       # 2016-2024 yearly CSVs -> data/raw/rainfall_history/
+uv run cw fetch history temp && uv run cw fetch history rh   # 2017-2024, averaged per station-hour
 uv run --env-file .env cw fetch rainfall --from 2025-01-01   # real-time API by day, resumable
-uv run cw build                                        # -> data/clean/station_hour, court_hour
+uv run cw build                                        # -> data/clean/station_hour, court_hour, court_heat
 uv run cw backtest                                     # -> reports/backtest.md + site/data.json
 uv run cw ledger write | score                         # forward test (ledger/, reports/ledger.md)
 uv run python tests/test_dgs.py && uv run python tests/test_build.py

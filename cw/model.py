@@ -5,7 +5,7 @@ from pathlib import Path
 
 import duckdb
 
-from cw.build import CLEAN, FIRST_HOUR, LAST_HOUR
+from cw.build import CLEAN, FIRST_HOUR, HOT_C, LAST_HOUR
 
 PRIOR = 20             # beta-binomial prior strength (pseudo-hours) toward island month x hour rate
 LEAD_DAYS = 14         # ActiveSG ballot opens 14 days ahead
@@ -200,6 +200,18 @@ def _counts(where: str = "TRUE"):
     return k, n
 
 
+def _heat() -> dict | None:
+    """{court: {"m-h": share of hours with heat index >= HOT_C}}, from court_heat (2017-2024)."""
+    if not (CLEAN / "court_heat.parquet").exists():
+        return None
+    heat = {}
+    for c, key, p in duckdb.sql(f"""
+            SELECT court_id, month(hour_ts) || '-' || hour(hour_ts), round(avg(hot), 3)
+            FROM '{CLEAN}/court_heat.parquet' GROUP BY ALL""").fetchall():
+        heat.setdefault(c, {})[key] = p
+    return heat
+
+
 def publish(head: dict | None = None) -> None:
     """Full rebuild of site/data.json from court_hour (run after backtest)."""
     k, n = _counts()
@@ -220,6 +232,7 @@ def publish(head: dict | None = None) -> None:
         "courts": [dict(zip(courts.columns, r)) for r in courts.fetchall()],
         "backtest": head or old.get("backtest"), "bites": bites(),
         "island": prior, "k": k, "n": n, "p": _odds(k, n, prior),
+        "hot_c": HOT_C, "heat": _heat() or old.get("heat"),
     }
     SITE.mkdir(exist_ok=True)
     (SITE / "data.json").write_text(json.dumps(data, separators=(",", ":")))

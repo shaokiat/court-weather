@@ -6,8 +6,8 @@
 <title>Court Weather: book the slot least likely to be rained out</title>
 <meta name="description" content="Rain-out odds by hour for Singapore's outdoor ActiveSG courts, from 5-minute station rainfall since 2017.">
 <style>
-  :root { --bg:#fbfaf7; --fg:#1d2321; --mute:#5f6b66; --line:#e3e0d8; --wet:#2f6f9f; --dry:#e9f1f6; --ok:#2e7d4f; --bad:#b4442c; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#141816; --fg:#e8ebe9; --mute:#9aa5a0; --line:#2b322f; --wet:#6aa9d8; --dry:#1d2a33; --ok:#6cc08d; --bad:#e3826b; } }
+  :root { --bg:#fbfaf7; --fg:#1d2321; --mute:#5f6b66; --line:#e3e0d8; --wet:#2f6f9f; --dry:#e9f1f6; --ok:#2e7d4f; --bad:#b4442c; --heat:#c4541b; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141816; --fg:#e8ebe9; --mute:#9aa5a0; --line:#2b322f; --wet:#6aa9d8; --dry:#1d2a33; --ok:#6cc08d; --bad:#e3826b; --heat:#f08a4b; } }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
   main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
@@ -21,10 +21,12 @@
   @media (max-width: 600px) { form { grid-template-columns: 1fr 1fr; } form label:first-child { grid-column: 1 / -1; } }
   .reason { margin: 18px 0 10px; font-size: 1.05rem; color: var(--fg); }
   ol { list-style:none; padding:0; margin:0; }
-  ol li { display:grid; grid-template-columns: 4.5em 1fr 4em; gap:10px; align-items:center; padding:5px 0; border-bottom:1px solid var(--line); color:var(--fg); }
+  ol li { display:grid; grid-template-columns: 4.5em 1fr 4em 5.5em; gap:10px; align-items:center; padding:5px 0; border-bottom:1px solid var(--line); color:var(--fg); }
   ol li .bar { height:10px; background:var(--wet); border-radius:5px; min-width:2px; }
   ol li .pct { text-align:right; font-variant-numeric: tabular-nums; }
   ol li:first-child { font-weight:600; }
+  ol li .hot { font-size:.75rem; text-align:right; color: var(--heat); font-weight: 500; }
+  ol li .hot.warm { color: var(--mute); }
   .card { border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-top:16px; }
   .card strong { color: var(--fg); }
   .pass { color: var(--ok); } .fail { color: var(--bad); }
@@ -70,19 +72,20 @@
   <ul>
     <li>A 1-hour slot counts as <strong>rained out</strong> when rain gauges within 3 km of the venue (distance-weighted) record rain in 30+ of its 60 minutes: more than half the slot, which matches ActiveSG's refund rule.</li>
     <li>Odds are per venue, calendar month and hour, smoothed toward the island-wide rate for that month and hour. Weekday does not matter for rain.</li>
-    <li>Not yet included: heat, lightning, wet courts after a storm ends, and forecasts closer to the day.</li>
+    <li><strong>Hot</strong> / <strong>Warm</strong>: share of days that hour's heat index (temperature + humidity, NOAA formula) reached 33°C or more at the nearest weather station, 2017-2024. Hot = at least half of days, Warm = at least a quarter.</li>
+    <li>Not yet included: lightning, wet courts after a storm ends, and forecasts closer to the day.</li>
   </ul>
 
   <footer>
     <p id="fresh"></p>
-    <p>Contains information from Historical Rainfall across Singapore and Rainfall across Singapore, and SportSG Sport Facilities, accessed from data.gov.sg under the Singapore Open Data Licence. Rain gauges are not quality-controlled. Code: <a href="https://github.com/shaokiat/court-weather">github.com/shaokiat/court-weather</a>.</p>
+    <p>Contains information from Historical Rainfall, Rainfall, Historical Air Temperature and Historical Relative Humidity across Singapore, and SportSG Sport Facilities, accessed from data.gov.sg under the Singapore Open Data Licence. Rain gauges are not quality-controlled. Code: <a href="https://github.com/shaokiat/court-weather">github.com/shaokiat/court-weather</a>.</p>
   </footer>
 </main>
 <script>
 const $ = id => document.getElementById(id);
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 const hh = h => `${String(h).padStart(2, "0")}:00`;
-const pct = p => `${(p * 100).toFixed(p < 0.1 ? 1 : 0)}%`;
+const pct = p => p < 0.001 ? "<0.1%" : `${(p * 100).toFixed(p < 0.1 ? 1 : 0)}%`;
 
 fetch("data.json").then(r => r.json()).then(d => {
   for (const c of d.courts) $("court").add(new Option(c.name, c.court_id));
@@ -100,16 +103,27 @@ fetch("data.json").then(r => r.json()).then(d => {
     const date = $("date").value;
     if (!date) return;
     const m = +date.slice(5, 7);
-    const rows = d.hours.filter(h => h >= from && h <= to).map(h => ({ h, p: d.p[court][`${m}-${h}`] }))
+    const rows = d.hours.filter(h => h >= from && h <= to)
+      .map(h => ({ h, p: d.p[court][`${m}-${h}`], heat: d.heat?.[court]?.[`${m}-${h}`] }))
       .sort((a, b) => a.p - b.p || a.h - b.h);
     if (!rows.length) { $("ranked").innerHTML = ""; $("reason").textContent = "Pick a From hour before the To hour."; return; }
     const max = Math.max(...rows.map(r => r.p));
     $("ranked").innerHTML = rows.map(r =>
-      `<li><span>${hh(r.h)}</span><span class="bar" style="width:${(r.p / max * 100).toFixed(1)}%"></span><span class="pct">${pct(r.p)}</span></li>`).join("");
+      `<li><span>${hh(r.h)}</span><span class="bar" style="width:${(r.p / max * 100).toFixed(1)}%"></span><span class="pct">${pct(r.p)}</span>${heatTag(r.heat)}</li>`).join("");
     const best = rows[0], worst = rows.at(-1);
-    $("reason").textContent = rows.length > 1
+    const cool = rows.find(r => Math.round((r.heat ?? 0) * 100) < 50);
+    let why = rows.length > 1
       ? `Book ${hh(best.h)}: ${pct(best.p)} chance of a rain-out in ${MONTHS[m - 1]}, vs ${pct(worst.p)} at ${hh(worst.h)}.`
       : `${hh(best.h)}: ${pct(best.p)} chance of a rain-out in ${MONTHS[m - 1]}.`;
+    if (Math.round((best.heat ?? 0) * 100) >= 50)
+      why += ` It is usually hot then (feels like ${d.hot_c}°C+ on ${pct(best.heat)} of days)` +
+        (cool && cool !== best ? `; ${hh(cool.h)} is the driest cooler slot (${pct(cool.p)}).` : ".");
+    $("reason").textContent = why;
+  }
+  function heatTag(p) {
+    const v = Math.round((p ?? 0) * 100);  // classify on the shown number, so 49.5% never reads "Warm 50%"
+    if (v < 25) return `<span class="hot"></span>`;
+    return `<span class="hot ${v < 50 ? "warm" : ""}" title="Heat index ${d.hot_c}°C+ on ${v}% of days">${v >= 50 ? "Hot" : "Warm"} ${v}%</span>`;
   }
   $("f").addEventListener("input", rank);
   rank();

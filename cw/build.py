@@ -11,6 +11,19 @@ RAIN_OUT_MIN = 30     # wet minutes in a 1-h slot => rained out (> half the slot
 MIN_READINGS = 10     # of 12 per hour (80%) for a station-hour to count
 RADIUS_KM = 3         # stations used per court; falls back to the nearest reporting station
 FIRST_HOUR, LAST_HOUR = 7, 21  # slot start hours, ActiveSG 07:00-22:00
+HOT_C = 33            # heat index (deg C) at or above this flags the hour as hot
+MIN_MINUTES = 48      # of 60 one-minute temp/RH readings (80%) for a station-hour to count
+
+# NOAA heat index (Rothfusz regression, in F, with the simple formula below 80 F and the
+# high-humidity adjustment; the low-humidity one never applies in Singapore).
+HEAT_INDEX_SQL = """
+CREATE OR REPLACE MACRO hi_simple(f, rh) AS 0.5 * (f + 61 + (f - 68) * 1.2 + rh * 0.094);
+CREATE OR REPLACE MACRO hi_f(f, rh) AS CASE WHEN hi_simple(f, rh) + f < 160 THEN hi_simple(f, rh) ELSE
+    -42.379 + 2.04901523 * f + 10.14333127 * rh - 0.22475541 * f * rh - 0.00683783 * f * f
+    - 0.05481717 * rh * rh + 0.00122874 * f * f * rh + 0.00085282 * f * rh * rh - 0.00000199 * f * f * rh * rh
+    + CASE WHEN rh > 85 AND f BETWEEN 80 AND 87 THEN (rh - 85) / 10 * (87 - f) / 5 ELSE 0 END END;
+CREATE OR REPLACE MACRO heat_index_c(t, rh) AS (hi_f(t * 9 / 5 + 32, rh) - 32) * 5 / 9;
+"""
 
 
 def _files(pattern: str) -> list[str]:
@@ -48,6 +61,7 @@ def build_rain() -> None:
               FROM ({' UNION ALL '.join(st)}) GROUP BY station_id ORDER BY station_id)
         TO '{CLEAN}/stations.parquet' (FORMAT parquet)""")
     build_court_hour()
+    build_heat()
 
 
 def build_court_hour() -> None:
@@ -77,3 +91,35 @@ def build_court_hour() -> None:
         SELECT year(hour_ts) AS year, count(DISTINCT hour_ts::DATE) AS days, count(*) AS court_hours,
                round(avg(rain_out) * 100, 1) AS rain_out_pct, round(avg(nearest_km), 2) AS avg_nearest_km
         FROM '{CLEAN}/court_hour.parquet' GROUP BY 1 ORDER BY 1"""))
+
+
+def build_heat() -> None:
+    """Per court x hour heat index from the nearest station reporting both temperature and RH.
+    History only (2017-2024): heat odds are climatology and barely move year to year."""
+    temp, rh = _files(f"{RAW}/temp_history/*.parquet"), _files(f"{RAW}/rh_history/*.parquet")
+    if not (temp and rh):
+        print("no temp/RH history; skipping heat (cw fetch history temp|rh)")
+        return
+    con = duckdb.connect()
+    con.sql(HEAT_INDEX_SQL)
+    con.sql(f"""
+        COPY (
+          WITH sh AS (
+            SELECT t.station_id, t.hour_ts, any_value(t.lat) AS lat, any_value(t.lon) AS lon,
+                   heat_index_c(avg(t.value), avg(r.value)) AS heat_index
+            FROM read_parquet({temp}) t JOIN read_parquet({rh}) r USING (station_id, hour_ts)
+            WHERE t.n >= {MIN_MINUTES} AND r.n >= {MIN_MINUTES} AND hour(t.hour_ts) BETWEEN {FIRST_HOUR} AND {LAST_HOUR}
+            GROUP BY ALL),
+          j AS (
+            SELECT c.court_id, sh.hour_ts, sh.heat_index,
+                   6371 * 2 * asin(sqrt(sin(radians(sh.lat - c.lat) / 2) ^ 2
+                     + cos(radians(c.lat)) * cos(radians(sh.lat)) * sin(radians(sh.lon - c.lon) / 2) ^ 2)) AS km
+            FROM read_csv('{COURTS}') c, sh)
+          SELECT court_id, hour_ts, round(arg_min(heat_index, km), 2) AS heat_index,
+                 (arg_min(heat_index, km) >= {HOT_C})::INT AS hot, round(min(km), 2) AS heat_km
+          FROM j GROUP BY ALL ORDER BY hour_ts, court_id)
+        TO '{CLEAN}/court_heat.parquet' (FORMAT parquet)""")
+    print(con.sql(f"""
+        SELECT year(hour_ts) AS year, count(*) AS court_hours, round(avg(heat_index), 1) AS avg_hi,
+               round(avg(hot) * 100, 1) AS hot_pct, round(avg(heat_km), 2) AS avg_km
+        FROM '{CLEAN}/court_heat.parquet' GROUP BY 1 ORDER BY 1"""))

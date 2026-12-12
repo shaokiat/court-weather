@@ -36,8 +36,9 @@ def main() -> None:
     r.add_argument("--date", help="YYYY-MM-DD (SGT); always refetches")
     r.add_argument("--from", dest="start", help="range start; skips days already fetched")
     r.add_argument("--to", dest="end", default=yesterday())
-    h = f.add_parser("rainfall-history", help="yearly CSV files 2016-2024")
-    h.add_argument("--year", type=int, nargs="*", default=list(ingest.RAIN_HISTORY))
+    h = f.add_parser("history", help="yearly CSV files up to 2024")
+    h.add_argument("var", choices=list(ingest.HISTORY))
+    h.add_argument("--year", type=int, nargs="*")
     sub.add_parser("build", help="raw -> station_hour, court_hour")
     sub.add_parser("backtest", help="reports/backtest.md, then publish site/data.json")
     sub.add_parser("publish", help="rebuild site/data.json (keeps last backtest headline)")
@@ -56,8 +57,8 @@ def main() -> None:
         else:
             p.error("give --date or --from")
     elif a.cmd == "fetch":
-        for y in a.year:
-            ingest.fetch_rainfall_history(y)
+        for y in a.year or ingest.HISTORY[a.var]:
+            ingest.fetch_history(a.var, y)
     elif a.cmd == "build":
         build.build_rain()
     elif a.cmd == "backtest":
